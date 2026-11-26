@@ -2,6 +2,8 @@
 
 A .NET 9 console application that automatically monitors a local folder and uploads files to Azure Blob Storage. This background service is designed for scenarios where you need to continuously back up files from a local directory to cloud storage.
 
+The solution also contains **FilesDownloader** — a companion service that mirrors a container from Azure Blob Storage into a local folder (see [FilesDownloader](#-filesdownloader)).
+
 ## 🚀 Features
 
 - **Continuous Monitoring**: Automatically scans a specified folder at configurable intervals
@@ -94,7 +96,7 @@ The application will automatically create the scan folder if it doesn't exist. B
 ### 4. Run the Application
 
 ```powershell
-dotnet run
+dotnet run --project FilesUploader
 ```
 
 ## 📁 How It Works
@@ -141,20 +143,32 @@ nssm start FilesUploader
 ### Project Structure
 
 ```
-FilesUploader/
-├── Extensions/
-│   └── LoggerConfigurationUtils.cs    # Serilog configuration
-├── Services/
-│   ├── AppBackgroundService.cs        # Main background service
-│   ├── AzureStorageService.cs         # Azure Blob operations
-│   ├── BaseBackgroundService.cs       # Base service class
-│   └── FilesService.cs                # File scanning logic
-├── Settings/
-│   └── AppSettings.cs                 # Configuration model
-├── appsettings.json                   # Application configuration
-├── appsettings.Development.json       # Development settings
-├── Program.cs                         # Application entry point
-└── FilesUploader.csproj              # Project file
+FilesUploader.sln
+├── FilesSync.Common/                      # Shared library
+│   ├── Extensions/
+│   │   └── LoggerConfigurationUtils.cs    # Serilog configuration
+│   ├── Models/
+│   │   └── AppFileInfo.cs                 # Blob info model
+│   └── Services/
+│       ├── AzureStorageService.cs         # Azure Blob operations
+│       └── BaseBackgroundService.cs       # Base service class
+├── FilesUploader/                         # Uploads local files to Azure
+│   ├── Services/
+│   │   ├── AppBackgroundService.cs        # Main background service
+│   │   └── FilesService.cs                # File scanning logic
+│   ├── Settings/
+│   │   └── AppSettings.cs                 # Configuration model
+│   ├── appsettings.json                   # Application configuration
+│   └── Program.cs                         # Application entry point
+├── FilesDownloader/                       # Mirrors an Azure container locally
+│   ├── Services/
+│   │   ├── AppBackgroundService.cs        # Main background service
+│   │   └── SyncService.cs                 # Synchronization logic
+│   ├── Settings/
+│   │   └── AppSettings.cs                 # Configuration model
+│   ├── appsettings.json                   # Application configuration
+│   └── Program.cs                         # Application entry point
+└── Dockerfile                             # Shared Dockerfile (PROJECT_NAME build arg)
 ```
 
 ### Key Dependencies
@@ -163,6 +177,56 @@ FilesUploader/
 - **Serilog.AspNetCore** (8.0.2): Structured logging framework
 - **Microsoft.Extensions.Hosting**: Background service hosting
 - **System.ComponentModel.DataAnnotations**: Configuration validation
+
+## ⬇️ FilesDownloader
+
+A .NET 9 background service that periodically mirrors an Azure Blob Storage container (or a part of it) into a local folder.
+
+### How It Works
+
+1. Lists blobs in the container (optionally only those starting with `BlobPrefix`)
+2. Downloads a blob when the local file is missing or its size / last modified time differs from the blob
+3. Writes to a temporary file first, then replaces the local file and sets its last write time to the blob's `LastModified`
+4. Deletes local files that no longer exist in the container (only within the `BlobPrefix` scope), then removes empty folders
+5. Blob virtual folders are kept as local subfolders (`db/backup.zip` → `<TargetFolder>/db/backup.zip`)
+
+If listing the container fails, nothing is deleted locally. Files that failed to download are kept as they are.
+
+### Configuration
+
+```json
+{
+  "AppSettings": {
+    "SyncIntervalMinutes": 1,
+    "TargetFolder": "./Downloads",
+    "Container": "backup",
+    "AzureConnectionString": "Your Azure Storage Connection String",
+    "BlobPrefix": ""
+  }
+}
+```
+
+| Parameter | Description | Required | Default |
+|-----------|-------------|----------|---------|
+| `SyncIntervalMinutes` | Interval between synchronizations (1-60 minutes) | Yes | 1 |
+| `TargetFolder` | Local folder that mirrors the container | Yes | "./Downloads" |
+| `Container` | Azure Blob Storage container name | Yes | "backup" |
+| `AzureConnectionString` | Azure Storage connection string | Yes | - |
+| `BlobPrefix` | Sync only blobs whose name starts with this prefix (e.g. `db/`) | No | "" (whole container) |
+
+> ⚠️ `TargetFolder` is a mirror: any local file in it that is not in the container (within `BlobPrefix`) will be deleted.
+
+### Run
+
+```powershell
+dotnet run --project FilesDownloader
+```
+
+or with Docker:
+
+```powershell
+docker run -d   -v /path/to/your/target/folder:/app/Downloads   -v /path/to/your/logs:/app/Logs   -e AppSettings__AzureConnectionString="your-connection-string"   -e AppSettings__Container="your-container-name"   -e AppSettings__SyncIntervalMinutes=1   --name files-downloader   ghcr.io/xhunter74/files-downloader:latest
+```
 
 ## 🛡️ Error Handling
 

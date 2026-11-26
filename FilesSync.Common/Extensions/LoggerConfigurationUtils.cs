@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Serilog;
 
-namespace xhunter74.FilesUploader.Extensions;
+namespace xhunter74.FilesSync.Common.Extensions;
 
 /// <summary>
 /// Provides utility methods for configuring Serilog logger from application configuration files.

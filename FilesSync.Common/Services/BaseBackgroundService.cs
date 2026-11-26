@@ -1,7 +1,7 @@
 ﻿using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace xhunter74.FilesUploader.Services;
+namespace xhunter74.FilesSync.Common.Services;
 
 /// <summary>
 ///     Provides a base implementation for a long-running background service with logging and cancellation support.

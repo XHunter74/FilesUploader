@@ -1,12 +1,13 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using xhunter74.CollectionManager.API.Settings;
+using xhunter74.FilesSync.Common.Services;
+using xhunter74.FilesDownloader.Settings;
 
-namespace xhunter74.FilesUploader.Services;
+namespace xhunter74.FilesDownloader.Services;
 
 /// <summary>
-/// Background service that periodically scans a folder and uploads files using <see cref="FilesService"/>.
+/// Background service that periodically synchronizes a container into a local folder using <see cref="SyncService"/>.
 /// </summary>
 public class AppBackgroundService : BaseBackgroundService
 {
@@ -31,7 +32,7 @@ public class AppBackgroundService : BaseBackgroundService
     }
 
     /// <summary>
-    /// Periodically scans the configured folder and uploads files using <see cref="FilesService"/>.
+    /// Periodically synchronizes the configured container using <see cref="SyncService"/>.
     /// </summary>
     /// <param name="cancellationToken">A cancellation token that is triggered when the service is stopping.</param>
     /// <returns>A task that represents the background execution.</returns>
@@ -45,14 +46,13 @@ public class AppBackgroundService : BaseBackgroundService
         while (!cancellationToken.IsCancellationRequested)
         {
             await _taskSemaphore.WaitAsync(cancellationToken);
-            Logger.LogInformation("=========================== SCAN STARTED ===========================");
+            Logger.LogInformation("=========================== SYNC STARTED ===========================");
 
             try
             {
                 using var scope = _scopeFactory.CreateScope();
-                var filesService = scope.ServiceProvider.GetService<FilesService>();
-                await filesService.ScanFolderAsync(cancellationToken);
-                await filesService.CleanOutdatedFilesAsync(cancellationToken);
+                var syncService = scope.ServiceProvider.GetRequiredService<SyncService>();
+                await syncService.SyncAsync(cancellationToken);
             }
             catch (Exception e)
             {
@@ -63,8 +63,8 @@ public class AppBackgroundService : BaseBackgroundService
                 _taskSemaphore.Release();
             }
 
-            Logger.LogInformation("=========================== SCAN FINISHED ==========================");
-            await Task.Delay(TimeSpan.FromMinutes(_appSettings.ScanIntervalMinutes), cancellationToken);
+            Logger.LogInformation("=========================== SYNC FINISHED ==========================");
+            await Task.Delay(TimeSpan.FromMinutes(_appSettings.SyncIntervalMinutes), cancellationToken);
         }
 
         Logger.LogInformation($"{nameof(AppBackgroundService)} background task is stopped.");

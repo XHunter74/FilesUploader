@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 using Serilog;
 using System.Reflection;
 using xhunter74.CollectionManager.API.Settings;
-using xhunter74.FilesUploader.Extensions;
+using xhunter74.FilesSync.Common.Extensions;
+using xhunter74.FilesSync.Common.Services;
 using xhunter74.FilesUploader.Services;
 
 

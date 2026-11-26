@@ -8,14 +8,14 @@ ARG PROJECT_NAME
 WORKDIR /src
 COPY . . 
 WORKDIR "/src"
-RUN dotnet restore "$PROJECT_NAME.csproj"
-RUN dotnet build "$PROJECT_NAME.csproj" --no-restore -c Release -o /app/build
+RUN dotnet restore "$PROJECT_NAME/$PROJECT_NAME.csproj"
+RUN dotnet build "$PROJECT_NAME/$PROJECT_NAME.csproj" --no-restore -c Release -o /app/build
 
 FROM build AS publish
 ARG PROJECT_NAME
 WORKDIR "/src"
-RUN dotnet publish "$PROJECT_NAME.csproj" --no-restore -c Release -o /app/publish
-COPY appsettings.* /app/publish/
+RUN dotnet publish "$PROJECT_NAME/$PROJECT_NAME.csproj" --no-restore -c Release -o /app/publish
+COPY $PROJECT_NAME/appsettings.* /app/publish/
 
 FROM base AS final
 ARG PROJECT_NAME

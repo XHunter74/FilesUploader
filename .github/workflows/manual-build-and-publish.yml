@@ -51,7 +51,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR_PAT }}
 
-      - name: Build and push Docker image
+      - name: Build and push FilesUploader Docker image
         uses: docker/build-push-action@v4
         with:
           context: .
@@ -63,4 +63,16 @@ jobs:
             ghcr.io/xhunter74/files-uploader:${{ github.event.inputs.environment }}
             ghcr.io/xhunter74/files-uploader:${{ github.sha }}
             ghcr.io/xhunter74/files-uploader:latest
-  
+
+      - name: Build and push FilesDownloader Docker image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          file: Dockerfile
+          build-args: |
+            PROJECT_NAME=FilesDownloader
+          push: true
+          tags: |
+            ghcr.io/xhunter74/files-downloader:${{ github.event.inputs.environment }}
+            ghcr.io/xhunter74/files-downloader:${{ github.sha }}
+            ghcr.io/xhunter74/files-downloader:latest

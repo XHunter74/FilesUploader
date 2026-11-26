@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using xhunter74.FilesSync.Common.Services;
 using xhunter74.CollectionManager.API.Settings;
 
 namespace xhunter74.FilesUploader.Services;

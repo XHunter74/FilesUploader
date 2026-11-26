@@ -16,5 +16,22 @@ services:
     volumes:
       - "./logs:/app/Logs"
       - "./backups:/app/Backups"
- 
-  
+
+  files-downloader:
+    image: ghcr.io/xhunter74/files-downloader:latest
+    hostname: files-downloader
+    restart: always
+    environment:
+      ASPNETCORE_ENVIRONMENT: 'Production'
+      AppSettings__AzureConnectionString: 'Your Azure Storage Connection String'
+      AppSettings__Container: 'backup'
+      AppSettings__SyncIntervalMinutes: 1
+      Serilog__MinimumLevel__Default: 'Debug'
+    build:
+      args:
+        PROJECT_NAME: FilesDownloader
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - "./downloader-logs:/app/Logs"
+      - "./downloads:/app/Downloads"
