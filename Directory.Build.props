@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Keep InformationalVersion numeric only (no "+<commit hash>" suffix). -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>
