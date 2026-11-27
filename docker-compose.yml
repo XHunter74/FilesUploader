@@ -35,3 +35,4 @@ services:
     volumes:
       - "./downloader-logs:/app/Logs"
       - "./downloads:/app/Downloads"
+      - "./trash:/app/Trash"

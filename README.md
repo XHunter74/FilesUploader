@@ -187,10 +187,17 @@ A .NET 9 background service that periodically mirrors an Azure Blob Storage cont
 1. Lists blobs in the container (optionally only those starting with `BlobPrefix`)
 2. Downloads a blob when the local file is missing or its size / last modified time differs from the blob
 3. Writes to a temporary file first, then replaces the local file and sets its last write time to the blob's `LastModified`
-4. Deletes local files that no longer exist in the container (only within the `BlobPrefix` scope), then removes empty folders
+4. Local files that no longer exist in the container (only within the `BlobPrefix` scope) are moved to `TrashFolder` (or deleted when it is empty), then empty folders are removed
 5. Blob virtual folders are kept as local subfolders (`db/backup.zip` → `<TargetFolder>/db/backup.zip`)
 
 If listing the container fails, nothing is deleted locally. Files that failed to download are kept as they are.
+
+### Protection Against Mass Deletion
+
+- If the container (within `BlobPrefix`) is empty while local files exist, nothing is removed and an error is logged.
+- If more than `MaxDeletePercent` of local files would be removed in one sync, nothing is removed and an error is logged. Check the container; if the removal is intended, raise `MaxDeletePercent` temporarily.
+- Removed files go to `TrashFolder/<yyyy-MM-dd_HH-mm-ss>/<original path>` and are deleted permanently after `TrashRetentionDays`. To restore, copy them back from the trash.
+- `TrashFolder` must not overlap with `TargetFolder`. In Docker mount it as a separate volume, otherwise the trash is lost when the container is recreated.
 
 ### Configuration
 
@@ -201,7 +208,10 @@ If listing the container fails, nothing is deleted locally. Files that failed to
     "TargetFolder": "./Downloads",
     "Container": "backup",
     "AzureConnectionString": "Your Azure Storage Connection String",
-    "BlobPrefix": ""
+    "BlobPrefix": "",
+    "MaxDeletePercent": 20,
+    "TrashFolder": "./Trash",
+    "TrashRetentionDays": 30
   }
 }
 ```
@@ -213,8 +223,11 @@ If listing the container fails, nothing is deleted locally. Files that failed to
 | `Container` | Azure Blob Storage container name | Yes | "backup" |
 | `AzureConnectionString` | Azure Storage connection string | Yes | - |
 | `BlobPrefix` | Sync only blobs whose name starts with this prefix (e.g. `db/`) | No | "" (whole container) |
+| `MaxDeletePercent` | Skip removal if more than this % of local files would be removed (0-100, empty = no limit) | No | 20 |
+| `TrashFolder` | Where removed files are moved (empty = delete permanently) | No | "./Trash" |
+| `TrashRetentionDays` | Days to keep files in the trash (1-3650) | No | 30 |
 
-> ⚠️ `TargetFolder` is a mirror: any local file in it that is not in the container (within `BlobPrefix`) will be deleted.
+> ⚠️ `TargetFolder` is a mirror: any local file in it that is not in the container (within `BlobPrefix`) will be removed (moved to `TrashFolder`).
 
 ### Run
 
@@ -225,7 +238,15 @@ dotnet run --project FilesDownloader
 or with Docker:
 
 ```powershell
-docker run -d   -v /path/to/your/target/folder:/app/Downloads   -v /path/to/your/logs:/app/Logs   -e AppSettings__AzureConnectionString="your-connection-string"   -e AppSettings__Container="your-container-name"   -e AppSettings__SyncIntervalMinutes=1   --name files-downloader   ghcr.io/xhunter74/files-downloader:latest
+docker run -d \
+  -v /path/to/your/target/folder:/app/Downloads \
+  -v /path/to/your/trash/folder:/app/Trash \
+  -v /path/to/your/logs:/app/Logs \
+  -e AppSettings__AzureConnectionString="your-connection-string" \
+  -e AppSettings__Container="your-container-name" \
+  -e AppSettings__SyncIntervalMinutes=1 \
+  --name files-downloader \
+  ghcr.io/xhunter74/files-downloader:latest
 ```
 
 ## 🛡️ Error Handling

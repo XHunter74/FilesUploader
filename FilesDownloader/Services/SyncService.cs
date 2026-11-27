@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using xhunter74.FilesDownloader.Settings;
@@ -12,6 +13,7 @@ namespace xhunter74.FilesDownloader.Services;
 public class SyncService
 {
     private const string TempFileSuffix = ".fsync-tmp";
+    private const string TrashRunFolderFormat = "yyyy-MM-dd_HH-mm-ss";
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -97,12 +99,13 @@ public class SyncService
                 failed++;
         }
 
-        var deleted = DeleteMissingFiles(root, prefix, expectedFiles);
+        var removed = RemoveMissingFiles(root, prefix, expectedFiles);
         DeleteEmptyDirectories(root);
+        CleanupTrash();
 
         _logger.LogInformation(
-            "Sync completed. Blobs: {Total}, downloaded: {Downloaded}, up to date: {UpToDate}, failed: {Failed}, deleted locally: {Deleted}",
-            blobs.Count(), downloaded, upToDate, failed, deleted);
+            "Sync completed. Blobs: {Total}, downloaded: {Downloaded}, up to date: {UpToDate}, failed: {Failed}, removed locally: {Removed}",
+            blobs.Count(), downloaded, upToDate, failed, removed);
     }
 
     private async Task<bool> DownloadAsync(AppFileInfo blob, string localPath, CancellationToken cancellationToken)
@@ -164,35 +167,127 @@ public class SyncService
     }
 
     /// <summary>
-    /// Deletes local files (within the prefix scope) that are not present in the container.
+    /// Removes local files (within the prefix scope) that are not present in the container:
+    /// moves them to the trash folder (or deletes them when no trash folder is configured).
+    /// Nothing is removed when the mass-deletion protection is triggered.
     /// </summary>
-    private int DeleteMissingFiles(string root, string? prefix, HashSet<string> expectedFiles)
+    private int RemoveMissingFiles(string root, string? prefix, HashSet<string> expectedFiles)
     {
-        var deleted = 0;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        var localFiles = new List<string>();
+        var staleFiles = new List<string>();
 
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
-            if (expectedFiles.Contains(file))
+            // Leftovers of interrupted downloads are always deleted and don't count for the protection.
+            if (file.EndsWith(TempFileSuffix, comparison))
+            {
+                TryDelete(file);
                 continue;
+            }
 
             var relative = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
             if (prefix != null && !relative.StartsWith(prefix, comparison))
                 continue;
 
-            try
+            localFiles.Add(file);
+            if (!expectedFiles.Contains(file))
+                staleFiles.Add(file);
+        }
+
+        if (staleFiles.Count == 0)
+            return 0;
+
+        if (expectedFiles.Count == 0)
+        {
+            _logger.LogError(
+                "Container '{Container}' (prefix '{Prefix}') is empty, but {LocalCount} local files exist. " +
+                "Local files are NOT removed. Check the container; clean the target folder manually if this is intended.",
+                _appSettings.Container, prefix, localFiles.Count);
+            return 0;
+        }
+
+        if (_appSettings.MaxDeletePercent.HasValue)
+        {
+            var percent = staleFiles.Count * 100.0 / localFiles.Count;
+            if (percent > _appSettings.MaxDeletePercent.Value)
             {
-                File.Delete(file);
-                deleted++;
-                _logger.LogInformation("Deleted local file not present in container: '{LocalPath}'", file);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to delete local file: '{LocalPath}'", file);
+                _logger.LogError(
+                    "{StaleCount} of {LocalCount} local files ({Percent:F1}%) are missing in container '{Container}', " +
+                    "which exceeds MaxDeletePercent ({MaxDeletePercent}%). Local files are NOT removed. " +
+                    "Check the container; raise MaxDeletePercent temporarily if this is intended.",
+                    staleFiles.Count, localFiles.Count, percent, _appSettings.Container, _appSettings.MaxDeletePercent.Value);
+                return 0;
             }
         }
 
-        return deleted;
+        var trashRunFolder = string.IsNullOrWhiteSpace(_appSettings.TrashFolder)
+            ? null
+            : Path.Combine(Path.GetFullPath(_appSettings.TrashFolder), DateTime.UtcNow.ToString(TrashRunFolderFormat));
+
+        var removed = 0;
+        foreach (var file in staleFiles)
+        {
+            try
+            {
+                if (trashRunFolder == null)
+                {
+                    File.Delete(file);
+                    _logger.LogInformation("Deleted local file not present in container: '{LocalPath}'", file);
+                }
+                else
+                {
+                    var trashPath = Path.Combine(trashRunFolder, Path.GetRelativePath(root, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(trashPath)!);
+                    File.Move(file, trashPath, overwrite: true);
+                    _logger.LogInformation("Moved local file not present in container to trash: '{LocalPath}' -> '{TrashPath}'", file, trashPath);
+                }
+                removed++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to remove local file: '{LocalPath}'", file);
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Permanently deletes trash run folders older than <see cref="AppSettings.TrashRetentionDays"/>.
+    /// Only folders whose names match the run folder format are touched.
+    /// </summary>
+    private void CleanupTrash()
+    {
+        if (string.IsNullOrWhiteSpace(_appSettings.TrashFolder))
+            return;
+
+        var trashRoot = Path.GetFullPath(_appSettings.TrashFolder);
+        if (!Directory.Exists(trashRoot))
+            return;
+
+        var threshold = DateTime.UtcNow.AddDays(-_appSettings.TrashRetentionDays);
+
+        foreach (var directory in Directory.EnumerateDirectories(trashRoot))
+        {
+            if (!DateTime.TryParseExact(Path.GetFileName(directory), TrashRunFolderFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var created))
+                continue;
+
+            if (created >= threshold)
+                continue;
+
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                _logger.LogInformation("Deleted outdated trash folder: '{Directory}'", directory);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to delete outdated trash folder: '{Directory}'", directory);
+            }
+        }
     }
 
     private void DeleteEmptyDirectories(string root)
