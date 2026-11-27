@@ -52,7 +52,7 @@ public class Program
         try
         {
             Log.Information("=========================== APP STARTED ==========================");
-            Log.Information($"FilesUploader Starts. Version: {Assembly.GetEntryAssembly()?.GetName().Version}");
+            Log.Information($"FilesUploader Starts. Version: {Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}");
             await CreateHostBuilder(args)
             .Build()
             .RunAsync();
